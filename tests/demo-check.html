@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>こにしきへび デモ検証</title></head>
+<body>
+<h1>デモ検証</h1>
+<pre id="results">RUNNING</pre>
+<iframe id="app" src="../index.html?demo=1" width="1200" height="900"></iframe>
+<script>
+(function () {
+  var results = [];
+  function log(name, ok, extra) {
+    results.push((ok ? "PASS" : "FAIL") + " " + name + (extra ? " :: " + extra : ""));
+    document.getElementById("results").textContent = results.join("\n") + "\nRUNNING";
+  }
+  function waitFor(fn, timeoutMs) {
+    var start = Date.now();
+    return new Promise(function (resolve, reject) {
+      (function poll() {
+        var v;
+        try { v = fn(); } catch (e) { v = null; }
+        if (v) return resolve(v);
+        if (Date.now() - start > timeoutMs) return reject(new Error("timeout"));
+        setTimeout(poll, 50);
+      })();
+    });
+  }
+  var frame = document.getElementById("app");
+  frame.addEventListener("load", function () {
+    var win = frame.contentWindow;
+    var doc = frame.contentDocument;
+    var K = win.konishiki;
+    (async function () {
+      try {
+        await waitFor(function () { return K.getState().connection === "connected"; }, 5000);
+        log("demo connect", true, doc.getElementById("status-text").textContent);
+        log("board info shown", /MicroPython/.test(doc.getElementById("board-info").textContent),
+            doc.getElementById("board-info").textContent);
+        log("file list", K.getState().files.indexOf("main.py") >= 0, K.getState().files.join(","));
+        log("main.py auto-opened", K.getEditorText().indexOf("こにしきへび") >= 0);
+        log("save button enabled", !doc.getElementById("btn-save").disabled);
+        log("demo banner shown", !doc.getElementById("demo-banner").hidden &&
+            doc.getElementById("demo-banner").textContent.indexOf("デモモードです") >= 0,
+            doc.getElementById("demo-banner").textContent);
+        log("editor source is demo", K.getState().editorSource === "demo" && K.getState().demo === true);
+
+        // 編集 → 保存 → 読み戻し
+        K.setEditorText("print(\"検証OK\")\n");
+        log("dirty after edit", K.getState().dirty === true,
+            doc.getElementById("dirty-indicator").textContent);
+        await K.save();
+        log("saved clean", K.getState().dirty === false);
+        var readBack = await K.readFile("main.py");
+        log("read back saved", readBack.indexOf("検証OK") >= 0);
+
+        // 保存して実行（printのみ、すぐ終わる）
+        await K.saveAndRun();
+        log("run output in terminal", K.getTerminalText().indexOf("検証OK") >= 0);
+        log("state back to connected", K.getState().connection === "connected");
+
+        // 無限ループ実行 → 停止
+        K.setEditorText("print(\"開始\")\nwhile True:\n    print(\"点滅中\")\n");
+        var runPromise = K.runEditor();
+        await waitFor(function () { return K.getState().connection === "running"; }, 3000);
+        log("running state", doc.getElementById("status-block").dataset.state === "running");
+        await new Promise(function (r) { setTimeout(r, 700); });
+        await K.stop();
+        await runPromise;
+        log("stopped", K.getState().connection === "connected");
+        log("keyboard interrupt shown", K.getTerminalText().indexOf("KeyboardInterrupt") >= 0);
+
+        // REPL
+        await K.sendRepl("print(1 + 1)");
+        await new Promise(function (r) { setTimeout(r, 200); });
+        log("repl answer", /\n2\r?\n/.test(K.getTerminalText()) || K.getTerminalText().indexOf("2") >= 0);
+
+        // 新規ファイル書き込み・削除
+        await K.writeFile("test_new.py", "print('new')\n");
+        log("write new file", K.getState().files.indexOf("test_new.py") >= 0);
+        await K.deleteFile("test_new.py");
+        log("delete file", K.getState().files.indexOf("test_new.py") < 0);
+
+        // 雛形挿入
+        K.setEditorText("");
+        K.insertSnippet("LED点滅");
+        log("snippet inserted", K.getEditorText().indexOf("Pin(\"LED\"") >= 0);
+
+        // 補完（inputイベントで候補表示）
+        var editor = doc.getElementById("editor");
+        editor.focus();
+        editor.value = "import time\ntime.sl";
+        editor.setSelectionRange(editor.value.length, editor.value.length);
+        editor.dispatchEvent(new win.Event("input", { bubbles: true }));
+        var completion = doc.getElementById("completion-list");
+        log("completion shown", !completion.hidden && completion.textContent.indexOf("sleep_ms") >= 0,
+            completion.textContent.slice(0, 80));
+
+        // 雛形プレースホルダは既定値へ展開され、Tabで次の値へ移動できる
+        K.setEditorText("");
+        K.insertSnippet("NeoPixel");
+        var editor2 = doc.getElementById("editor");
+        log("snippet placeholders expanded",
+            K.getEditorText().indexOf("{{") < 0 &&
+            K.getEditorText().indexOf("NeoPixel(Pin(16), 1)") >= 0, K.getEditorText());
+        log("first placeholder selected",
+            editor2.value.slice(editor2.selectionStart, editor2.selectionEnd) === "16");
+        editor2.dispatchEvent(new win.KeyboardEvent("keydown",
+          { key: "Tab", bubbles: true, cancelable: true }));
+        log("tab moves to next placeholder",
+            editor2.value.slice(editor2.selectionStart, editor2.selectionEnd) === "1");
+
+        // 未展開プレースホルダは保存・実行・API書き込みを止める
+        K.setEditorText("np = Pin({{16}})\n");
+        var saveBlocked = false;
+        try { await K.save(); } catch (e) { saveBlocked = true; }
+        log("save blocked by placeholder", saveBlocked &&
+            doc.getElementById("notice").textContent.indexOf("プレースホルダ") >= 0,
+            doc.getElementById("notice").textContent);
+        var mainAfterBlock = await K.readFile("main.py");
+        log("board main.py untouched by blocked save",
+            mainAfterBlock.indexOf("{{") < 0 && mainAfterBlock.indexOf("検証OK") >= 0);
+        var runBlocked = false;
+        try { await K.runEditor(); } catch (e) { runBlocked = true; }
+        log("run blocked by placeholder", runBlocked);
+        var writeBlocked = false;
+        try { await K.writeFile("x.py", "Pin({{16}})\n"); } catch (e) { writeBlocked = true; }
+        log("api write blocked by placeholder", writeBlocked);
+
+        // 同名ファイルのクリックでもボードから読み直す（未保存は二度押し確認）
+        await K.writeFile("main.py", "print('ボード側の最新')\n");
+        K.setEditorText("print('古い表示')\n");
+        var mainBtn = doc.querySelector('[data-testid="file-item"][data-path="main.py"]');
+        mainBtn.click();
+        log("same-name click asks discard confirm",
+            doc.getElementById("notice").textContent.indexOf("未保存の変更") >= 0 &&
+            K.getEditorText().indexOf("古い表示") >= 0);
+        mainBtn.click();
+        await waitFor(function () {
+          return K.getEditorText().indexOf("ボード側の最新") >= 0;
+        }, 3000);
+        log("same-name click reloads from board", true, K.getEditorText());
+        log("reloaded file is clean", K.getState().dirty === false);
+
+        // ターミナル全文がAPIとDOMの両方で読める
+        var termText = K.getTerminalText();
+        log("terminal full text via api",
+            termText === doc.getElementById("terminal").textContent &&
+            termText.indexOf("こにしきへびへようこそ") >= 0 &&
+            termText.indexOf("検証OK") >= 0 &&
+            termText.indexOf("KeyboardInterrupt") >= 0,
+            "length=" + termText.length);
+
+        // デモの未保存編集があるまま実機接続は二度押し確認になる
+        K.setEditorText("print('デモ編集')\n");
+        var connectBlocked = false;
+        try { await K.connect(); } catch (e) { connectBlocked = true; }
+        log("demo-to-real blocked by unsaved demo edit", connectBlocked &&
+            doc.getElementById("notice").textContent.indexOf("デモの未保存編集") >= 0 &&
+            K.getState().boardKind === "demo",
+            doc.getElementById("notice").textContent);
+        // 二度目は接続を試みる（jsdomにはWeb Serialが無いので日本語エラーになる）
+        var connectFailed = false;
+        try { await K.connect(); } catch (e) { connectFailed = true; }
+        log("second connect attempt reaches serial check", connectFailed &&
+            K.getState().connection === "disconnected");
+        log("connection error notice in Japanese",
+            doc.getElementById("notice").textContent.indexOf("このブラウザでは接続できません") >= 0,
+            doc.getElementById("notice").textContent);
+        log("demo edit preserved after failed connect",
+            K.getEditorText().indexOf("デモ編集") >= 0 &&
+            !doc.getElementById("demo-banner").hidden &&
+            doc.getElementById("demo-banner").textContent.indexOf("デモ用のコード") >= 0);
+
+        // 模擬シリアルポートで「実機」接続し、実機のmain.pyで開き直すことを確認
+        var realMain = "print('実機のmain')\n";
+        var realMainB64 = win.btoa(String.fromCharCode.apply(null,
+          new win.TextEncoder().encode(realMain)));
+        var readQueue = [], readResolvers = [];
+        function pushToReader(text) {
+          var chunk = new win.TextEncoder().encode(text);
+          if (readResolvers.length) readResolvers.shift()({ value: chunk, done: false });
+          else readQueue.push(chunk);
+        }
+        var fakePort = {
+          readable: { getReader: function () { return {
+            read: function () {
+              if (readQueue.length) return Promise.resolve({ value: readQueue.shift(), done: false });
+              return new Promise(function (resolve) { readResolvers.push(resolve); });
+            },
+            cancel: function () { return Promise.resolve(); },
+            releaseLock: function () {}
+          }; } },
+          writable: { getWriter: function () { return {
+            write: function (data) {
+              var text = new win.TextDecoder().decode(data);
+              setTimeout(function () {
+                if (text.indexOf("\x01") >= 0) {
+                  pushToReader("raw REPL; CTRL-B to exit\r\n>");
+                } else if (text.indexOf("\x02") >= 0) {
+                  pushToReader("\r\n>>> ");
+                } else if (text.indexOf("\x04") >= 0) {
+                  var out = "";
+                  if (text.indexOf("os.uname") >= 0) {
+                    out = JSON.stringify({ sysname: "rp2", nodename: "rp2", release: "1.29.0",
+                      version: "v1.29.0", machine: "Raspberry Pi Pico2 with RP2350",
+                      impl: "micropython", implVersion: "1.29.0", mpy: 0 }) + "\n";
+                  } else if (text.indexOf("os.listdir") >= 0) {
+                    out = JSON.stringify([
+                      { path: "main.py", size: realMain.length, dir: false },
+                      { path: "modes.py", size: 123, dir: false }]) + "\n";
+                  } else if (text.indexOf("b2a_base64") >= 0) {
+                    out = realMainB64 + "\n";
+                  }
+                  pushToReader("OK" + out + "\x04\x04>");
+                } else if (text.indexOf("\x03") >= 0) {
+                  pushToReader("\r\n>>> ");
+                }
+              }, 5);
+              return Promise.resolve();
+            },
+            releaseLock: function () {}
+          }; } },
+          open: function () { return Promise.resolve(); },
+          close: function () { return Promise.resolve(); }
+        };
+        Object.defineProperty(win.navigator, "serial", {
+          value: { requestPort: function () { return Promise.resolve(fakePort); } },
+          configurable: true
+        });
+        // 未保存のデモ編集があるので、まず一度は破棄確認で止まる
+        var connectBlocked2 = false;
+        try { await K.connect(); } catch (e) { connectBlocked2 = true; }
+        log("real connect still guarded after failure", connectBlocked2 &&
+            K.getEditorText().indexOf("デモ編集") >= 0);
+        await K.connect();
+        log("real connect reloads real main.py",
+            K.getState().boardKind === "real" &&
+            K.getState().editorSource === "real" &&
+            K.getEditorText() === realMain &&
+            K.getState().dirty === false,
+            K.getEditorText());
+        log("demo banner hidden on real board",
+            doc.getElementById("demo-banner").hidden &&
+            doc.getElementById("status-text").textContent.indexOf("デモ") < 0,
+            doc.getElementById("status-text").textContent);
+        log("real board info shown",
+            doc.getElementById("board-info").textContent.indexOf("Pico2") >= 0 &&
+            doc.getElementById("board-info").textContent.indexOf("1.29.0") >= 0,
+            doc.getElementById("board-info").textContent);
+
+        // 切断 → ボタン無効化と理由表示
+        await K.disconnect();
+        log("disconnected state", K.getState().connection === "disconnected");
+        log("save disabled with reason",
+            doc.getElementById("btn-save").disabled &&
+            doc.getElementById("disabled-reason").textContent.indexOf("未接続") >= 0);
+      } catch (err) {
+        log("exception", false, err.message + " " + (err.stack || ""));
+      }
+      var failed = results.filter(function (r) { return r.indexOf("FAIL") === 0; }).length;
+      document.getElementById("results").textContent =
+        results.join("\n") + "\n" + (failed === 0 ? "ALL DEMO CHECKS PASSED" : failed + " FAILURES");
+      document.title = failed === 0 ? "DEMO-CHECK-PASS" : "DEMO-CHECK-FAIL";
+    })();
+  });
+})();
+</script>
+</body>
+</html>

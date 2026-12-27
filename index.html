@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>こにしきへび — 日本語MicroPython IDE</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="app-header">
+  <div class="title-block">
+    <h1 id="app-title">こにしきへび</h1>
+    <p class="subtitle">日本語MicroPython IDE（最小版 v0.1.1）</p>
+  </div>
+
+  <div id="status-block" data-testid="status-block" data-state="disconnected" role="status" aria-live="polite">
+    <span id="status-dot" aria-hidden="true">○</span>
+    <span id="status-text" data-testid="status-text">未接続</span>
+    <span id="board-info" data-testid="board-info">ボードはまだつながっていません</span>
+  </div>
+
+  <div class="header-buttons">
+    <button id="btn-connect" data-testid="btn-connect" type="button" aria-label="ボードに接続する">接続する</button>
+    <button id="btn-disconnect" data-testid="btn-disconnect" type="button" aria-label="ボードとの接続を切る" disabled>切断する</button>
+    <button id="btn-demo" data-testid="btn-demo" type="button" aria-label="実機なしのデモモードで接続する">デモで試す</button>
+  </div>
+</header>
+
+<div id="demo-banner" data-testid="demo-banner" role="status" hidden></div>
+
+<div id="notice" data-testid="notice" role="alert" hidden></div>
+
+<main id="layout">
+  <section id="files-pane" aria-label="ボードの中のファイル">
+    <h2>ボードの中身</h2>
+    <p class="pane-note">ファイルの正はマイコン側です。</p>
+    <ul id="file-list" data-testid="file-list"></ul>
+    <p id="file-list-empty" data-testid="file-list-empty">接続するとファイル一覧が出ます。</p>
+    <div class="pane-buttons">
+      <button id="btn-refresh-files" data-testid="btn-refresh-files" type="button" aria-label="ファイル一覧を読み直す" disabled>一覧を読み直す</button>
+      <button id="btn-new-file" data-testid="btn-new-file" type="button" aria-label="新しいファイルを作る">新規ファイル</button>
+      <button id="btn-delete-file" data-testid="btn-delete-file" type="button" aria-label="選んだファイルをボードから消す" disabled>選んだファイルを消す</button>
+    </div>
+
+    <h2>雛形（説明付き）</h2>
+    <ul id="snippet-list" data-testid="snippet-list"></ul>
+  </section>
+
+  <section id="editor-pane" aria-label="エディタ">
+    <div id="editor-toolbar">
+      <label for="filename-input">ファイル名</label>
+      <input id="filename-input" data-testid="filename-input" type="text" value="main.py"
+             aria-label="編集中のファイル名" spellcheck="false" autocomplete="off">
+      <span id="dirty-indicator" data-testid="dirty-indicator" data-dirty="false">保存済み</span>
+      <span id="current-file-label" data-testid="current-file-label">現在のファイル: main.py</span>
+    </div>
+    <div class="editor-buttons">
+      <button id="btn-save" data-testid="btn-save" type="button" aria-label="エディタの内容をボードに保存する" disabled>ボードに保存</button>
+      <button id="btn-save-run" data-testid="btn-save-run" type="button" aria-label="ボードに保存してから実行する" disabled>保存して実行</button>
+      <button id="btn-run-editor" data-testid="btn-run-editor" type="button" aria-label="保存せずエディタの内容だけを実行する" disabled>保存せず実行</button>
+      <button id="btn-stop" data-testid="btn-stop" type="button" aria-label="実行中のプログラムを止める（Ctrl-C）" disabled>止める（Ctrl-C）</button>
+    </div>
+    <p id="disabled-reason" data-testid="disabled-reason">未接続のため、保存・実行はできません。まず「接続する」か「デモで試す」を押してください。</p>
+
+    <div id="editor-wrap">
+      <pre id="line-numbers" data-testid="line-numbers" aria-hidden="true">1</pre>
+      <textarea id="editor" data-testid="editor" aria-label="コードエディタ" spellcheck="false"
+                autocomplete="off" autocapitalize="off" wrap="off"
+                placeholder="# ここにMicroPythonのコードを書きます"></textarea>
+      <ul id="completion-list" data-testid="completion-list" role="listbox" aria-label="補完候補" hidden></ul>
+    </div>
+    <p class="editor-hint">補完: 1〜2文字打つと候補が出ます（↑↓で選び、Enter/Tabで決定、Escで閉じる）。雛形の値はTabで次の値へ移動できます。main.py に保存すると、電源を入れたときに自動で動きます。</p>
+  </section>
+</main>
+
+<section id="terminal-pane" aria-label="REPLと実行結果">
+  <div class="terminal-header">
+    <h2>REPL／実行結果</h2>
+    <div class="terminal-buttons">
+      <button id="btn-ctrl-c" data-testid="btn-ctrl-c" type="button" aria-label="Ctrl-Cを送って止める" disabled>Ctrl-C（止める）</button>
+      <button id="btn-ctrl-d" data-testid="btn-ctrl-d" type="button" aria-label="Ctrl-Dを送ってソフトリセットする" disabled>Ctrl-D（再起動）</button>
+      <button id="btn-clear-terminal" data-testid="btn-clear-terminal" type="button" aria-label="ターミナル表示を消す">表示を消す</button>
+    </div>
+  </div>
+  <pre id="terminal" data-testid="terminal" aria-label="ターミナル出力" tabindex="0"></pre>
+  <form id="repl-form">
+    <label for="repl-input">REPL入力</label>
+    <input id="repl-input" data-testid="repl-input" type="text" aria-label="REPLへ送る1行"
+           placeholder="例: print(1 + 1)" spellcheck="false" autocomplete="off" disabled>
+    <button id="btn-repl-send" data-testid="btn-repl-send" type="submit" aria-label="REPLへ送信する" disabled>送信</button>
+  </form>
+</section>
+
+<details id="help-pane" data-testid="help-pane">
+  <summary>つながらないとき／ファームウェアについて</summary>
+  <div class="help-body">
+    <p>こにしきへびはファームウェアの書き込み（更新）はしません。版の確認と案内までが役目です。</p>
+    <ul>
+      <li>USBケーブルが「充電専用」だと通信できません。データ通信できるケーブルを使ってください。</li>
+      <li>ポート選択では、ボードのシリアルポートを選んでください。別のアプリ（Thonny等）がポートを使っていると接続できません。</li>
+      <li>MicroPythonが入っていない／応答しない場合は、BOOTSELボタンを押しながらUSBをつなぎ、現れたドライブへ公式のUF2ファイルをコピーしてください（RP2040/RP2350系の場合）。</li>
+      <li>Web SerialはChrome／Edgeで、httpsかlocalhostのページでのみ使えます。</li>
+    </ul>
+  </div>
+</details>
+
+<footer>
+  <p>こにしきへび 最小版 v0.1.1 — ファイルの正はマイコン側。PCフォルダ連携・バックアップ・ライブラリ管理・AI質問パックは次段階です。</p>
+</footer>
+
+<script src="js/protocol.js"></script>
+<script src="js/dictionary.js"></script>
+<script src="js/board.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
