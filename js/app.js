@@ -251,7 +251,12 @@
         } else {
           openMain = Promise.resolve();
         }
-        return openMain.then(function () {
+        return openMain.catch(function (err) {
+          // main.py が開けなくても接続自体は維持する（接続ごと落とさない）
+          showNotice("接続はできましたが、main.py を開けませんでした: " +
+            ((err && err.message) || err) +
+            " ファイル一覧から開き直してください。");
+        }).then(function () {
           var name = info.machine || info.sysname || "MicroPythonボード";
           setConnection("connected", name + " / MicroPython " + (info.implVersion || info.release || ""));
           if (forceReloadEditor && editorFromOther) {
@@ -261,6 +266,8 @@
         });
       });
     }).catch(function (err) {
+      // 失敗時もポートを必ず解放する（掴んだままだと次の接続が全部失敗する）
+      if (board && board.disconnect) board.disconnect().catch(function () {});
       state.board = null;
       state.boardKind = null;
       setConnection("disconnected", "ボードはまだつながっていません");

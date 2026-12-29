@@ -195,6 +195,57 @@ async function main() {
     console.log("ok 10: connection error guidance in Japanese");
   }
 
+  // 11. 実行中プログラムの残り出力が混ざっても壊れない（2026-12-29 実機事故）
+  {
+    // OK の前に mode=... のような残り出力が来る raw 応答
+    let handler = () => {};
+    const junky = {
+      setDataHandler(fn) { handler = fn; },
+      setCloseHandler() {},
+      write(data) {
+        if (data === "\x01") setImmediate(() => handler("mode=classic fps=22\r\nraw REPL; CTRL-B to exit\r\n>"));
+        else if (data.endsWith("\x04")) setImmediate(() => handler("mode=classic fps=22\r\nOKhello\r\n\x04\x04>"));
+        return Promise.resolve();
+      }
+    };
+    const repl = new P.RawRepl(junky, {});
+    const result = await repl.exec("print('hello')");
+    assert.strictEqual(result.stdout, "hello\r\n");
+    // ファイル読み取り: マーカー外の出力と混ざった base64
+    const b64 = P.textToBase64("print('門松')\n");
+    const mixed = "mode=classic fps=22\r\n__KH_BEGIN__\r\n" + b64 + "\r\n__KH_END__\r\nmode=classic";
+    assert.strictEqual(P.base64ToText(mixed), "print('門松')\n");
+    assert.throws(() => P.base64ToText("mode=classic fps=22"), /復号できません/);
+    console.log("ok 11: junk output before OK / around base64 tolerated");
+  }
+
+  // 12. 接続時: プロンプト後も出力が続くなら Ctrl-C を繰り返す
+  {
+    let handler = () => {};
+    let ctrlCCount = 0;
+    const noisy = {
+      setDataHandler(fn) { handler = fn; },
+      setCloseHandler() {},
+      write(data) {
+        if (data.includes("\x03")) {
+          ctrlCCount++;
+          if (ctrlCCount <= 2) {
+            // 1回目はプロンプトを返してもプログラム出力が続く
+            setImmediate(() => handler("\r\n>>> "));
+            setTimeout(() => handler("mode=classic fps=22\r\n"), 50);
+          } else {
+            setImmediate(() => handler("\r\n>>> "));
+          }
+        }
+        return Promise.resolve();
+      }
+    };
+    const repl = new P.RawRepl(noisy, { onUnsolicited() {} });
+    await repl.interruptToFriendly(5000);
+    assert.ok(ctrlCCount >= 3, "retried Ctrl-C, count=" + ctrlCCount);
+    console.log("ok 12: interrupt retries while program keeps printing");
+  }
+
   console.log("ALL TESTS PASSED");
 }
 

@@ -131,12 +131,36 @@
   /* 実行中プログラムを止めて通常REPLに戻す試み（接続直後用） */
   RawRepl.prototype.interruptToFriendly = function (timeoutMs) {
     var self = this;
-    this.buffer = "";
-    this.expecting = true;
-    return this.write(CTRL_C)
-      .then(function () { return delay(120); })
-      .then(function () { return self.write(CTRL_C + "\r\n"); })
-      .then(function () { return self.waitFriendlyPrompt(timeoutMs || 3000); });
+    var deadline = Date.now() + (timeoutMs || 4000);
+    function attempt() {
+      self.buffer = "";
+      self.expecting = true;
+      self.inRaw = false;
+      return self.write(CTRL_C)
+        .then(function () { return delay(150); })
+        .then(function () { return self.write(CTRL_C + "\r\n"); })
+        .then(function () {
+          var remain = Math.max(500, deadline - Date.now());
+          return self.waitFriendlyPrompt(remain);
+        })
+        .then(function () {
+          // プロンプト後も実行中プログラムの出力が続くなら、止まっていない
+          self.buffer = "";
+          self.expecting = true;
+          return delay(400).then(function () {
+            var extra = self.buffer;
+            self.buffer = "";
+            self.expecting = false;
+            if (/[^\s]/.test(extra) && Date.now() < deadline) {
+              self.onUnsolicited(extra);
+              return attempt();
+            }
+            if (extra) self.onUnsolicited(extra);
+            return null;
+          });
+        });
+    }
+    return attempt();
   };
 
   RawRepl.prototype.enterRaw = function (timeoutMs) {
@@ -177,27 +201,29 @@
     var self = this;
     var onOutput = options.onOutput || null;
     var emitted = 0; // 標準出力として画面へ流した文字数
-    var headerSeen = false;
+    var headerAt = -1; // "OK" の位置（前に実行中プログラムの残り出力が混ざることがある）
 
     function parse(buf, final) {
-      var start = 0;
-      if (!headerSeen) {
-        if (buf.length < 2) return null;
-        if (buf.slice(0, 2) !== "OK") {
-          throw new Error("raw REPLの応答が想定と違います: " + JSON.stringify(buf.slice(0, 40)));
+      if (headerAt < 0) {
+        var okIdx = buf.indexOf("OK");
+        if (okIdx < 0) {
+          if (buf.length > 4096) {
+            throw new Error("raw REPLの応答が想定と違います: " + JSON.stringify(buf.slice(0, 40)));
+          }
+          return null;
         }
-        headerSeen = true;
-        start = 2;
+        headerAt = okIdx + 2;
       }
+      var start = headerAt;
       var firstEot = buf.indexOf(CTRL_D, start);
       if (firstEot < 0) {
-        if (onOutput && buf.length - 2 > emitted) {
-          onOutput(buf.slice(2 + emitted));
-          emitted = buf.length - 2;
+        if (onOutput && buf.length - start > emitted) {
+          onOutput(buf.slice(start + emitted));
+          emitted = buf.length - start;
         }
         return null;
       }
-      var stdout = buf.slice(2, firstEot);
+      var stdout = buf.slice(start, firstEot);
       if (onOutput && stdout.length > emitted) {
         onOutput(stdout.slice(emitted));
         emitted = stdout.length;
@@ -273,12 +299,14 @@
   function readFileSnippet(path) {
     return [
       "import binascii, sys",
+      "print('__KH_BEGIN__')",
       "with open(" + JSON.stringify(path) + ", 'rb') as f:",
       "    while True:",
       "        chunk = f.read(512)",
       "        if not chunk:",
       "            break",
-      "        sys.stdout.write(binascii.b2a_base64(chunk).decode())"
+      "        sys.stdout.write(binascii.b2a_base64(chunk).decode())",
+      "print('__KH_END__')"
     ].join("\n");
   }
 
@@ -315,8 +343,27 @@
     return btoa(bin);
   }
 
-  function base64ToText(b64) {
-    var bin = atob(b64.replace(/\s+/g, ""));
+  function base64ToText(raw) {
+    var text = String(raw || "");
+    var begin = text.indexOf("__KH_BEGIN__");
+    var end = text.indexOf("__KH_END__");
+    if (begin >= 0 && end > begin) {
+      text = text.slice(begin + "__KH_BEGIN__".length, end);
+    }
+    // base64 の行だけを拾う（実行中プログラムの出力などが混ざっても壊れない）
+    var lines = text.split(/\r?\n/).filter(function (line) {
+      return /^[A-Za-z0-9+/]+={0,2}$/.test(line.trim());
+    });
+    var b64 = lines.join("");
+    if (!b64 && /[^\s]/.test(text)) {
+      throw new Error("ファイルの読み取り結果を復号できませんでした。実行中プログラムを止めて、もう一度開いてください。");
+    }
+    var bin;
+    try {
+      bin = atob(b64);
+    } catch (e) {
+      throw new Error("ファイルの読み取り結果を復号できませんでした。実行中プログラムを止めて、もう一度開いてください。");
+    }
     var bytes = new Uint8Array(bin.length);
     for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return new TextDecoder("utf-8").decode(bytes);
