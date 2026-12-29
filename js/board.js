@@ -113,7 +113,7 @@
       return self.transport.open();
     }).then(function () {
       // 実行中プログラムがあれば止めて、通常REPLの応答を確認する
-      return self.repl.interruptToFriendly(4000);
+      return self.repl.interruptToFriendly(8000);
     }).catch(function (err) {
       var cleanup = self.transport ? self.transport.close() : Promise.resolve();
       return cleanup.then(function () { throw err; });

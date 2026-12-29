@@ -136,7 +136,10 @@
       self.buffer = "";
       self.expecting = true;
       self.inRaw = false;
+      // 前回の接続が raw REPL のまま切れている場合に備え、Ctrl-B で通常REPLへ戻す
       return self.write(CTRL_C)
+        .then(function () { return delay(150); })
+        .then(function () { return self.write(CTRL_B); })
         .then(function () { return delay(150); })
         .then(function () { return self.write(CTRL_C + "\r\n"); })
         .then(function () {
