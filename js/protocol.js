@@ -305,7 +305,7 @@
       "print('__KH_BEGIN__')",
       "with open(" + JSON.stringify(path) + ", 'rb') as f:",
       "    while True:",
-      "        chunk = f.read(512)",
+      "        chunk = f.read(768)  # 3の倍数: base64のパディングが途中に来ない",
       "        if not chunk:",
       "            break",
       "        sys.stdout.write(binascii.b2a_base64(chunk).decode())",
@@ -357,18 +357,26 @@
     var lines = text.split(/\r?\n/).filter(function (line) {
       return /^[A-Za-z0-9+/]+={0,2}$/.test(line.trim());
     });
-    var b64 = lines.join("");
-    if (!b64 && /[^\s]/.test(text)) {
+    if (!lines.length && /[^\s]/.test(text)) {
       throw new Error("ファイルの読み取り結果を復号できませんでした。実行中プログラムを止めて、もう一度開いてください。");
     }
-    var bin;
+    // 行ごとに復号する（チャンクごとのパディング "=" が途中にあっても壊れない）
+    var parts = [];
+    var total = 0;
     try {
-      bin = atob(b64);
+      lines.forEach(function (line) {
+        var bin = atob(line.trim());
+        var part = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) part[i] = bin.charCodeAt(i);
+        parts.push(part);
+        total += part.length;
+      });
     } catch (e) {
       throw new Error("ファイルの読み取り結果を復号できませんでした。実行中プログラムを止めて、もう一度開いてください。");
     }
-    var bytes = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var bytes = new Uint8Array(total);
+    var offset = 0;
+    parts.forEach(function (part) { bytes.set(part, offset); offset += part.length; });
     return new TextDecoder("utf-8").decode(bytes);
   }
 

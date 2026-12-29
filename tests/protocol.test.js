@@ -246,6 +246,20 @@ async function main() {
     console.log("ok 12: interrupt retries while program keeps printing");
   }
 
+  // 13. チャンク分割base64（512バイト=3の倍数でないため途中に "=" が来る）の復号
+  {
+    const text = "x".repeat(5000) + "\n# 門松\n";
+    const bytes = new TextEncoder().encode(text);
+    let out = "__KH_BEGIN__\r\n";
+    for (let i = 0; i < bytes.length; i += 512) {
+      out += Buffer.from(bytes.subarray(i, i + 512)).toString("base64") + "\n";
+    }
+    out += "__KH_END__\r\n";
+    assert.strictEqual(P.base64ToText(out), text);
+    assert.ok(P.readFileSnippet("main.py").includes("f.read(768)"));
+    console.log("ok 13: chunked base64 with mid padding decodes");
+  }
+
   console.log("ALL TESTS PASSED");
 }
 
