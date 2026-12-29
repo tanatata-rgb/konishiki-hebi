@@ -26,6 +26,8 @@
     fileListEmpty: $("file-list-empty"),
     btnRefresh: $("btn-refresh-files"),
     btnNew: $("btn-new-file"),
+    btnOpenPcFile: $("btn-open-pc-file"),
+    pcFileInput: $("pc-file-input"),
     btnDelete: $("btn-delete-file"),
     snippetList: $("snippet-list"),
     filename: $("filename-input"),
@@ -756,6 +758,35 @@
   els.btnDisconnect.addEventListener("click", function () { disconnect(); });
   els.btnRefresh.addEventListener("click", function () { refreshFiles().catch(reportError); });
   els.btnNew.addEventListener("click", newFile);
+  /* PCのファイルを開いてエディタへ（保存は「ボードに保存」で別途） */
+  function openPcFile(file) {
+    if (!file) return Promise.resolve();
+    return file.text().then(function (text) {
+      els.editor.value = text;
+      state.savedContent = "";
+      state.editorSource = "pc";
+      clearPlaceholders();
+      setCurrentPath(file.name);
+      setDirty(true);
+      updateLineNumbers();
+      syncEditorTracking();
+      updateDemoBanner();
+      showNotice("PCのファイル「" + file.name + "」（" + file.size +
+        " バイト）をエディタに入れました。ボードへはまだ書いていません。「ボードに保存」で書き込みます。");
+    }).catch(reportError);
+  }
+  els.btnOpenPcFile.addEventListener("click", function () { els.pcFileInput.click(); });
+  els.pcFileInput.addEventListener("change", function () {
+    openPcFile(els.pcFileInput.files[0]);
+    els.pcFileInput.value = "";
+  });
+  els.editor.addEventListener("dragover", function (ev) { ev.preventDefault(); });
+  els.editor.addEventListener("drop", function (ev) {
+    ev.preventDefault();
+    if (ev.dataTransfer && ev.dataTransfer.files.length) {
+      openPcFile(ev.dataTransfer.files[0]);
+    }
+  });
   els.btnDelete.addEventListener("click", deleteCurrentFile);
   els.btnSave.addEventListener("click", function () { save().catch(reportError); });
   els.btnSaveRun.addEventListener("click", function () { saveAndRun().catch(function () {}); });
@@ -797,7 +828,7 @@
   /* ---------- エージェント用API ---------- */
 
   window.konishiki = {
-    version: "0.1.1",
+    version: "0.1.4",
     /* 状態をテキストで返す */
     getState: function () {
       return {
@@ -828,6 +859,7 @@
       }
       return state.board.writeFile(path, text).then(function () { return refreshFiles(); });
     },
+    openPcFile: function (file) { return openPcFile(file); },
     deleteFile: function (path) {
       return state.board.deleteFile(path).then(function () { return refreshFiles(); });
     },

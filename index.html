@@ -10,7 +10,7 @@
 <header id="app-header">
   <div class="title-block">
     <h1 id="app-title">こにしきへび</h1>
-    <p class="subtitle">日本語MicroPython IDE（最小版 v0.1.3）</p>
+    <p class="subtitle">日本語MicroPython IDE（最小版 v0.1.4）</p>
   </div>
 
   <div id="status-block" data-testid="status-block" data-state="disconnected" role="status" aria-live="polite">
@@ -39,6 +39,8 @@
     <div class="pane-buttons">
       <button id="btn-refresh-files" data-testid="btn-refresh-files" type="button" aria-label="ファイル一覧を読み直す" disabled>一覧を読み直す</button>
       <button id="btn-new-file" data-testid="btn-new-file" type="button" aria-label="新しいファイルを作る">新規ファイル</button>
+      <button id="btn-open-pc-file" data-testid="btn-open-pc-file" type="button" aria-label="PCのファイルを開いてエディタに入れる">PCのファイルを開く</button>
+      <input id="pc-file-input" data-testid="pc-file-input" type="file" accept=".py,.txt,.json,.md" hidden>
       <button id="btn-delete-file" data-testid="btn-delete-file" type="button" aria-label="選んだファイルをボードから消す" disabled>選んだファイルを消す</button>
     </div>
 
@@ -105,7 +107,7 @@
 </details>
 
 <footer>
-  <p>こにしきへび 最小版 v0.1.3 — ファイルの正はマイコン側。PCフォルダ連携・バックアップ・ライブラリ管理・AI質問パックは次段階です。</p>
+  <p>こにしきへび 最小版 v0.1.4 — ファイルの正はマイコン側。PCフォルダ連携・バックアップ・ライブラリ管理・AI質問パックは次段階です。</p>
 </footer>
 
 <script src="js/protocol.js?v=0.1.3"></script>
