@@ -828,7 +828,7 @@
   /* ---------- エージェント用API ---------- */
 
   window.konishiki = {
-    version: "0.1.4",
+    version: "0.1.5",
     /* 状態をテキストで返す */
     getState: function () {
       return {
